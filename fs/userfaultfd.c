@@ -2023,36 +2023,76 @@ static int userfaultfd_move(struct userfaultfd_ctx *ctx,
 			   sizeof(uffdio_move)-sizeof(__s64)))
 		return -EFAULT;
 
-	/* Do not allow cross-mm moves. */
-	if (mm != current->mm)
-		return -EINVAL;
-
-	ret = validate_range(mm, uffdio_move.dst, uffdio_move.len);
-	if (ret)
-		return ret;
-
-	ret = validate_range(mm, uffdio_move.src, uffdio_move.len);
-	if (ret)
-		return ret;
-
 	if (uffdio_move.mode & ~(UFFDIO_MOVE_MODE_ALLOW_SRC_HOLES|
+				  UFFDIO_MOVE_MODE_CROSS_MM|
 				  UFFDIO_MOVE_MODE_DONTWAKE))
 		return -EINVAL;
 
-	if (mmget_not_zero(mm)) {
-		mmap_read_lock(mm);
+	if (uffdio_move.mode & UFFDIO_MOVE_MODE_CROSS_MM) {
+		struct mm_struct *src_mm = current->mm;
 
-		/* Re-check after taking mmap_lock */
-		if (likely(!atomic_read(&ctx->mmap_changing)))
-			ret = move_pages(ctx, mm, uffdio_move.dst, uffdio_move.src,
-					 uffdio_move.len, uffdio_move.mode);
-		else
-			ret = -EINVAL;
+		if (mm == src_mm)
+			return -EINVAL;
 
-		mmap_read_unlock(mm);
-		mmput(mm);
+		ret = validate_range(mm, uffdio_move.dst, uffdio_move.len);
+		if (ret)
+			return ret;
+
+		ret = validate_range(src_mm, uffdio_move.src, uffdio_move.len);
+		if (ret)
+			return ret;
+
+		if (mmget_not_zero(mm)) {
+			if (mm < src_mm) {
+				mmap_read_lock(mm);
+				mmap_read_lock(src_mm);
+			} else {
+				mmap_read_lock(src_mm);
+				mmap_read_lock(mm);
+			}
+
+			/* Re-check after taking mmap_lock */
+			if (likely(!atomic_read(&ctx->mmap_changing)))
+				ret = move_pages_cross_mm(ctx, mm, src_mm,
+							  uffdio_move.dst, uffdio_move.src,
+							  uffdio_move.len, uffdio_move.mode);
+			else
+				ret = -EINVAL;
+
+			mmap_read_unlock(mm);
+			mmap_read_unlock(src_mm);
+			mmput(mm);
+		} else {
+			return -ESRCH;
+		}
 	} else {
-		return -ESRCH;
+		/* Do not allow cross-mm moves unless explicitly requested. */
+		if (mm != current->mm)
+			return -EINVAL;
+
+		ret = validate_range(mm, uffdio_move.dst, uffdio_move.len);
+		if (ret)
+			return ret;
+
+		ret = validate_range(mm, uffdio_move.src, uffdio_move.len);
+		if (ret)
+			return ret;
+
+		if (mmget_not_zero(mm)) {
+			mmap_read_lock(mm);
+
+			/* Re-check after taking mmap_lock */
+			if (likely(!atomic_read(&ctx->mmap_changing)))
+				ret = move_pages(ctx, mm, uffdio_move.dst, uffdio_move.src,
+						 uffdio_move.len, uffdio_move.mode);
+			else
+				ret = -EINVAL;
+
+			mmap_read_unlock(mm);
+			mmput(mm);
+		} else {
+			return -ESRCH;
+		}
 	}
 
 	if (unlikely(put_user(ret, &user_uffdio_move->move)))

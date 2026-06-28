@@ -88,6 +88,7 @@
 #include <linux/interrupt.h>
 #include <linux/if_ether.h>
 #include <linux/netdevice.h>
+#include <linux/dpll.h>
 #include <linux/etherdevice.h>
 #include <linux/ethtool.h>
 #include <linux/skbuff.h>
@@ -9078,7 +9079,7 @@ static void netdev_dpll_pin_assign(struct net_device *dev, struct dpll_pin *dpll
 {
 #if IS_ENABLED(CONFIG_DPLL)
 	rtnl_lock();
-	rcu_assign_pointer(dev->dpll_pin, dpll_pin);
+	WRITE_ONCE(dev->dpll_pin, (struct dpll_pin __rcu *)dpll_pin);
 	rtnl_unlock();
 #endif
 }

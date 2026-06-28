@@ -186,6 +186,11 @@ extern int shmem_mfill_atomic_pte(pmd_t *dst_pmd,
 				  unsigned long src_addr,
 				  uffd_flags_t flags,
 				  struct folio **foliop);
+extern int shmem_mfill_atomic_move_pte(pmd_t *dst_pmd,
+				       struct vm_area_struct *dst_vma,
+				       unsigned long dst_addr,
+				       struct folio *folio,
+				       uffd_flags_t flags);
 #else /* !CONFIG_SHMEM */
 #define shmem_mfill_atomic_pte(dst_pmd, dst_vma, dst_addr, \
 			       src_addr, flags, foliop) ({ BUG(); 0; })

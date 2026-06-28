@@ -366,6 +366,7 @@ struct uffdio_move {
 	 */
 #define UFFDIO_MOVE_MODE_DONTWAKE		((__u64)1<<0)
 #define UFFDIO_MOVE_MODE_ALLOW_SRC_HOLES	((__u64)1<<1)
+#define UFFDIO_MOVE_MODE_CROSS_MM		((__u64)1<<2)
 	__u64 mode;
 	/*
 	 * "move" is written by the ioctl and must be at the end: the

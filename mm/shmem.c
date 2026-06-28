@@ -2575,6 +2575,78 @@ static inline struct inode *shmem_get_inode(struct mnt_idmap *idmap,
 #endif /* CONFIG_TMPFS_QUOTA */
 
 #ifdef CONFIG_USERFAULTFD
+
+int shmem_mfill_atomic_move_pte(pmd_t *dst_pmd,
+				struct vm_area_struct *dst_vma,
+				unsigned long dst_addr,
+				struct folio *src_folio,
+				uffd_flags_t flags)
+{
+	struct inode *inode = file_inode(dst_vma->vm_file);
+	struct shmem_inode_info *info = SHMEM_I(inode);
+	struct address_space *mapping = inode->i_mapping;
+	gfp_t gfp = mapping_gfp_mask(mapping);
+	pgoff_t pgoff = linear_page_index(dst_vma, dst_addr);
+	void *dst_kaddr, *src_kaddr;
+	struct folio *folio;
+	pgoff_t max_off;
+	int ret;
+
+	VM_BUG_ON_FOLIO(!folio_test_locked(src_folio), src_folio);
+	VM_BUG_ON_FOLIO(folio_test_large(src_folio), src_folio);
+
+	if (shmem_inode_acct_blocks(inode, 1))
+		return -ENOMEM;
+
+	ret = -ENOMEM;
+	folio = shmem_alloc_folio(gfp, info, pgoff);
+	if (!folio)
+		goto out_unacct_blocks;
+
+	dst_kaddr = kmap_local_folio(folio, 0);
+	src_kaddr = kmap_local_folio(src_folio, 0);
+	copy_page(dst_kaddr, src_kaddr);
+	kunmap_local(src_kaddr);
+	kunmap_local(dst_kaddr);
+	flush_dcache_folio(folio);
+
+	VM_BUG_ON(folio_test_locked(folio));
+	VM_BUG_ON(folio_test_swapbacked(folio));
+	__folio_set_locked(folio);
+	__folio_set_swapbacked(folio);
+	__folio_mark_uptodate(folio);
+
+	ret = -EFAULT;
+	max_off = DIV_ROUND_UP(i_size_read(inode), PAGE_SIZE);
+	if (unlikely(pgoff >= max_off))
+		goto out_release;
+
+	ret = mem_cgroup_charge(folio, dst_vma->vm_mm, gfp);
+	if (ret)
+		goto out_release;
+	ret = shmem_add_to_page_cache(folio, mapping, pgoff, NULL, gfp);
+	if (ret)
+		goto out_release;
+
+	ret = mfill_atomic_install_pte(dst_pmd, dst_vma, dst_addr,
+				       &folio->page, true, flags);
+	if (ret)
+		goto out_delete_from_cache;
+
+	shmem_recalc_inode(inode, 1, 0);
+	folio_unlock(folio);
+	return 0;
+
+out_delete_from_cache:
+	filemap_remove_folio(folio);
+out_release:
+	folio_unlock(folio);
+	folio_put(folio);
+out_unacct_blocks:
+	shmem_inode_unacct_blocks(inode, 1);
+	return ret;
+}
+
 int shmem_mfill_atomic_pte(pmd_t *dst_pmd,
 			   struct vm_area_struct *dst_vma,
 			   unsigned long dst_addr,
